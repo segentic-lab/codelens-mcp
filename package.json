@@ -1,11 +1,39 @@
 {
-  "name": "@ordo/code-lens-mcp",
-  "version": "0.1.0",
-  "description": "Deterministic structural code-overview MCP server powered by tree-sitter",
+  "name": "codelens-mcp",
+  "version": "0.2.0",
+  "description": "Deterministic structural code maps for AI agents: tree-sitter MCP server for TypeScript, JavaScript, and Python (WASM grammars, no native build)",
   "type": "module",
   "main": "dist/index.js",
+  "bin": {
+    "codelens-mcp": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "AGPL-3.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/segentic-lab/codelens-mcp.git"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "tree-sitter",
+    "code-analysis",
+    "ai-agents",
+    "typescript",
+    "javascript",
+    "python"
+  ],
   "scripts": {
     "build": "tsc",
+    "pretest": "npm run build",
     "test": "vitest run",
     "start": "node dist/index.js"
   },

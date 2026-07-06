@@ -1,6 +1,7 @@
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 import { spawn, type ChildProcess } from 'node:child_process';
 import * as path from 'node:path';
+import * as fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 /**
@@ -75,9 +76,9 @@ describe('stdio e2e', () => {
     // assert version match against package.json here through info instead
     const resp = await rpc('tools/call', { name: 'info', arguments: {} });
     const { isError, body } = toolResult(resp);
-    const pkg = await import(path.join(ROOT, 'package.json'), { with: { type: 'json' } });
+    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf-8'));
     expect(isError).toBe(false);
-    expect(body.version).toBe(pkg.default.version);
+    expect(body.version).toBe(pkg.version);
   });
 
   test('tools/list exposes all 6 tools with agent-grade descriptions', async () => {

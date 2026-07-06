@@ -89,6 +89,33 @@ describe('overview', () => {
     expect(widget.methods).toEqual(expect.arrayContaining(['onClick', 'create', 'value', '#hidden']));
   });
 
+  test(`class methods cap at ${LIMITS.maxMethodsPerClass} with truncated flag`, async () => {
+    const file = path.join(FIXTURES, 'bigclass.ts');
+    const n = LIMITS.maxMethodsPerClass + 10;
+    const methods = Array.from({ length: n }, (_, i) => `  m${i}(): void {}`).join('\n');
+    fs.writeFileSync(file, `class Big {\n${methods}\n}\n`);
+    try {
+      const o = await ov('bigclass.ts');
+      const big = o.classes[0];
+      expect(big.methods).toHaveLength(LIMITS.maxMethodsPerClass);
+      expect(big.truncated).toEqual({ methods: n });
+    } finally {
+      fs.unlinkSync(file);
+    }
+  });
+
+  test('decorated nested Python class keeps decorator line in range', async () => {
+    const file = path.join(FIXTURES, 'decnested.py');
+    fs.writeFileSync(file, 'class Outer:\n    @decorator\n    class Inner:\n        def m(self):\n            pass\n');
+    try {
+      const o = await ov('decnested.py');
+      const inner = o.classes.find(c => c.name === 'Inner')!;
+      expect(inner.line).toBe(2); // the @decorator line, not "class Inner:"
+    } finally {
+      fs.unlinkSync(file);
+    }
+  });
+
   test('syntax errors are flagged, never silent', async () => {
     const o = await ov('broken.ts');
     expect(o.hasErrors).toBe(true);
@@ -208,6 +235,58 @@ describe('functions', () => {
     const f = await fn('broken.ts');
     expect(f.hasErrors).toBe(true);
     expect(f.functions.find(x => x.name === 'good')).toBeDefined();
+  });
+
+  test('export default arrow / anonymous function is listed as "default"', async () => {
+    const file = path.join(FIXTURES, 'defexp.ts');
+    fs.writeFileSync(file, "export default async (req: string): Promise<string> => req;\n");
+    const file2 = path.join(FIXTURES, 'defexp2.js');
+    fs.writeFileSync(file2, 'export default function () { return 1; }\n');
+    try {
+      const f = await fn('defexp.ts');
+      expect(f.functions).toEqual([
+        expect.objectContaining({ name: 'default', kind: 'arrow', async: true, exported: true, returnType: 'Promise<string>' }),
+      ]);
+      const o = await ov('defexp.ts');
+      expect(o.exports).toContain('default');
+      expect(o.functions).toEqual([expect.objectContaining({ name: 'default', exported: true })]);
+
+      const f2 = await fn('defexp2.js');
+      expect(f2.functions).toEqual([
+        expect.objectContaining({ name: 'default', kind: 'function', exported: true }),
+      ]);
+    } finally {
+      fs.unlinkSync(file);
+      fs.unlinkSync(file2);
+    }
+  });
+
+  test('object-literal function properties are listed with parent', async () => {
+    const file = path.join(FIXTURES, 'objprops.ts');
+    fs.writeFileSync(file, 'const handlers = {\n  onClick: (e: Event) => {},\n  run: function (n: number) { return n; },\n};\n');
+    try {
+      const f = await fn('objprops.ts');
+      expect(f.functions.find(x => x.name === 'onClick')).toMatchObject({ kind: 'arrow', parent: 'handlers' });
+      expect(f.functions.find(x => x.name === 'run')).toMatchObject({ kind: 'function', parent: 'handlers' });
+    } finally {
+      fs.unlinkSync(file);
+    }
+  });
+
+  test(`params cap at ${LIMITS.maxParams} with truncated flag and … in signature`, async () => {
+    const file = path.join(FIXTURES, 'manyparams.ts');
+    const n = LIMITS.maxParams + 5;
+    const params = Array.from({ length: n }, (_, i) => `p${i}: number`).join(', ');
+    fs.writeFileSync(file, `function wide(${params}): void {}\n`);
+    try {
+      const f = await fn('manyparams.ts');
+      const wide = f.functions[0];
+      expect(wide.params).toHaveLength(LIMITS.maxParams);
+      expect(wide.truncated).toEqual({ params: n });
+      expect(wide.signature).toContain('…');
+    } finally {
+      fs.unlinkSync(file);
+    }
   });
 
   test(`caps at ${LIMITS.maxListEntries} with true total in truncated`, async () => {
@@ -348,6 +427,20 @@ describe('find', () => {
     const r = (await findSymbol('', '.', FIXTURES)) as ErrorResult;
     expect(r.error).toContain('Empty');
     expect(r.hint).toBeDefined();
+  });
+
+  test('unsearchable files are listed in skipped, not silently ignored', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'codelens-find-'));
+    fs.writeFileSync(path.join(tmp, 'ok.ts'), 'export function target(): void {}\n');
+    fs.writeFileSync(path.join(tmp, 'toobig.ts'), `// ${'x'.repeat(LIMITS.maxFileBytes + 10)}\nfunction target2() {}\n`);
+    try {
+      const r = (await findSymbol('target', '.', tmp)) as FindResult;
+      expect(r.matches.map(m => m.name)).toEqual(['target']);
+      expect(r.filesScanned).toBe(1);
+      expect(r.skipped).toEqual([expect.objectContaining({ file: 'toobig.ts', error: expect.stringContaining('too large') })]);
+    } finally {
+      fs.rmSync(tmp, { recursive: true });
+    }
   });
 });
 

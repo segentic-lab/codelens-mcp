@@ -26,9 +26,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   functions are reported; `.mts`/`.cts` extensions supported.
 - `comments`: `markersOnly` parameter; comment text clipped at 600 chars with
   `textTruncated` flag.
-- Output caps everywhere (500 list entries, 2 MB file size), always paired
-  with explicit truncation flags.
-- Test suite: 48 tests (38 unit + 10 end-to-end over real stdio), CI on
+- Output caps everywhere (500 list entries, 30 params, 100 methods/class,
+  2 MB file size), always paired with explicit truncation flags — including
+  nested lists (`params`, `methods`) and `parseErrors`.
+- `export default () => {}` / `export default function () {}` and
+  object-literal function properties (`{ onClick: () => {} }`) are listed
+  (as `default` / the property name) — previously produced zero entries.
+- `find` lists files it could not search in `skipped` with the reason; an
+  unsearched file never counts as scanned.
+- Test suite: 54 tests (44 unit + 10 end-to-end over real stdio), CI on
   Node 18/20/22.
 
 ### Fixed
@@ -46,6 +52,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Passing a directory returns "Path is a directory" instead of
   "Unsupported file extension: ".
 - Empty files report `totalLines: 0`.
+- Decorated nested Python classes keep their decorator line in the reported
+  range (matching top-level behavior).
 
 ### Changed
 - Renamed `@ordo/code-lens-mcp` → `codelens-mcp`; MCP server name `code-lens`

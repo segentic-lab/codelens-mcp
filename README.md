@@ -19,7 +19,7 @@ reported with an explicit `truncated` flag — no silent cutoffs.
 |------|--------------|
 | `map` | Per-file structural overview of a whole directory tree in one call. Skips `node_modules`, `dist`, `venv`, hidden dirs, etc. The orientation tool. |
 | `overview` | One file's top-level structure: imports, exports, classes (with method names), functions — all with 1-based `line`/`endLine`. |
-| `functions` | Every function in a file, including nested functions, methods, getters/setters, class-field arrows — with reconstructed signatures, param types, return type, `async`/`exported` flags, and `parent` scope. |
+| `functions` | Every *addressable* function in a file — nested functions, methods, getters/setters, class-field arrows, object-literal properties, default exports — with reconstructed signatures, param types, return type, `async`/`exported` flags, and `parent` scope. (Anonymous callbacks passed as arguments and Python lambdas are not listed — they have no name to navigate to.) |
 | `comments` | All comments with line ranges, kind (`line`/`block`/`doc`), and TODO/FIXME/FIX/BUG/HACK/NOTE/XXX marker detection (uppercase-only, no prose false-positives). `markersOnly: true` returns just the debt list. |
 | `find` | "Where is X defined?" — locate function/method/class definitions by name across a directory. Definitions only, not call sites. |
 | `info` | Server self-description: version, working directory (the path sandbox root), languages, caps. |
@@ -60,7 +60,7 @@ server from the project you want mapped.
 ```bash
 npm install
 npm run build    # tsc → dist/
-npm test         # build + 48 tests (38 unit, 10 stdio e2e)
+npm test         # build + 54 tests (44 unit, 10 stdio e2e)
 node dist/index.js   # stdio MCP server (launch from the project to analyze)
 ```
 

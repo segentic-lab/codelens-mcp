@@ -41,15 +41,19 @@ judge the real code. If you skip the Read, say so explicitly in your report.
 - `overview(path|paths)` — top-level structure only; nested functions don't
   appear here (that's `functions`). `exported` flags on functions; Python
   exports come from `__all__` (empty if the file doesn't define it).
-- `functions(path|paths)` — everything callable, nested included. `parent`
-  is the enclosing scope, dotted (`Widget.render`, `outer.inner`), null at top
-  level. `kind`: function|method|arrow|getter|setter. TS overload signature
-  declarations aren't listed — only the implementation.
+- `functions(path|paths)` — every *addressable* function, nested included;
+  default exports appear as `default`. `parent` is the enclosing scope, dotted
+  (`Widget.render`, `outer.inner`), null at top level. `kind`:
+  function|method|arrow|getter|setter. Not listed (by design — nothing to
+  navigate to): anonymous callbacks passed as arguments, TS overload signature
+  declarations (only the implementation), Python lambdas.
 - `comments(path|paths, markersOnly?)` — `markersOnly: true` is the tech-debt
   list (TODO/FIXME/FIX/BUG/HACK/NOTE/XXX). Markers are UPPERCASE-only by
   design; prose "note that…" is not a marker.
 - `find(name, path?, exact?)` — definitions only, not call sites (grep for
   those). Substring match by default; `exact: true` when you know the name.
+  Check `skipped` in the result: files that couldn't be searched are listed
+  there — "no matches" with a non-empty `skipped` is not a definitive no.
 - `info()` — version, sandbox root, languages, caps. Call it when a path is
   rejected or before reporting a server limitation.
 

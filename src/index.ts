@@ -52,10 +52,12 @@ function respond(payload: unknown, isError = false): ToolResponse {
 }
 
 /**
- * Error convention (applies to every tool):
+ * Error convention for the per-file tools (overview/functions/comments):
  * - single path, failure  -> isError: true, body {error, path, hint?}
  * - batch: per-file entries succeed/fail independently; isError only when
  *   EVERY file failed. summary always reports the counts honestly.
+ * map/find set isError only for call-level failures (bad directory, empty
+ * name); per-file problems are reported inline (files[].error / skipped[]).
  */
 async function runOnPaths(pathOrPaths: string | string[], fn: ToolFn): Promise<ToolResponse> {
   if (typeof pathOrPaths === 'string') {
@@ -87,10 +89,10 @@ server.tool(
 
 server.tool(
   'functions',
-  'Every function in a file — including nested functions, class methods, getters/setters, class-field arrows, namespace and object-literal methods — with reconstructed signatures. ' +
+  'Every addressable function in a file — nested functions, class methods, getters/setters, class-field arrows, namespace members, object-literal methods/properties, default-export functions — with reconstructed signatures. ' +
+  'NOT listed: anonymous callbacks passed as arguments (they have no name to navigate to), TS overload signature declarations (only implementations), Python lambdas. ' +
   'Returns JSON {path, language, hasErrors, functions[{name, signature, params[{name,type}], returnType, line, endLine, async, exported, kind, parent}]}. ' +
-  "kind is function|method|arrow|getter|setter; parent is the enclosing scope, dotted for nesting (e.g. 'Widget.render'), null at top level. " +
-  'Overload signature declarations (TS) are not listed — only implementations. ' +
+  "kind is function|method|arrow|getter|setter; parent is the enclosing scope, dotted for nesting (e.g. 'Widget.render'), null at top level; default exports are named 'default'. " +
   `hasErrors:true = syntax errors, items may be missing. Caps at ${LIMITS.maxListEntries} entries (truncated.functions = true total). ` +
   'Languages: TS/TSX/JS/JSX/Python. Use it to pick the right line range to Read, or to survey an API surface. ' + LENS_CONTRACT,
   { path: pathParam },
@@ -131,8 +133,9 @@ server.tool(
 server.tool(
   'find',
   'Locate a function, method, or class by name across a directory — "where is X defined?" without grepping. ' +
-  'Returns JSON {query, path, matches[{file, name, kind, line, signature, parent}], filesScanned, totalSupportedFiles, truncated}. ' +
+  'Returns JSON {query, path, matches[{file, name, kind, line, signature, parent}], filesScanned, totalSupportedFiles, truncated, skipped?}. ' +
   'kind is function|method|arrow|getter|setter|class. Matching is case-insensitive substring by default; pass exact:true for exact-name match. ' +
+  'Files that could not be searched (oversized/unreadable) are listed in skipped with the reason — never silently ignored. ' +
   `Caps: scans up to ${LIMITS.maxFindFiles} files, returns up to ${LIMITS.maxFindMatches} matches — truncated:true means there may be more (narrow the path or use exact:true). ` +
   'Finds DEFINITIONS only (not call sites — use grep for those). Languages: TS/TSX/JS/JSX/Python. ' + LENS_CONTRACT,
   {

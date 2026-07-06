@@ -17,7 +17,10 @@ export const LIMITS = {
   maxMapNamesPerFile: 100,
   maxFindFiles: 300,
   maxFindMatches: 100,
+  maxFindSkipped: 20,
   maxParseErrors: 20,
+  maxMethodsPerClass: 100,
+  maxParams: 30,
 } as const;
 
 // --- Types ---
@@ -45,6 +48,7 @@ export interface ClassEntry {
   line: number;
   endLine: number;
   methods: string[];
+  truncated?: Record<string, number>;
 }
 
 export interface OverviewFunction {
@@ -89,6 +93,7 @@ export interface FunctionEntry {
   exported: boolean;
   kind: FunctionKind;
   parent: string | null;
+  truncated?: Record<string, number>;
 }
 
 export interface FunctionsResult {
@@ -135,6 +140,8 @@ export interface FindResult {
   filesScanned: number;
   totalSupportedFiles: number;
   truncated: boolean;
+  skipped?: Array<{ file: string; error: string }>;
+  skippedTotal?: number;
 }
 
 export interface ErrorResult {
@@ -298,21 +305,26 @@ function countLines(source: string): number {
   return source.endsWith('\n') ? source.split('\n').length - 1 : source.split('\n').length;
 }
 
-function collectParseErrors(root: Parser.SyntaxNode): ParseErrorRange[] {
-  if (!root.hasError) return [];
-  const out: ParseErrorRange[] = [];
+function collectParseErrors(root: Parser.SyntaxNode): { ranges: ParseErrorRange[]; total: number } {
+  if (!root.hasError) return { ranges: [], total: 0 };
+  const ranges: ParseErrorRange[] = [];
+  let total = 0;
   const stack = [root];
-  while (stack.length > 0 && out.length < LIMITS.maxParseErrors) {
+  while (stack.length > 0) {
     const node = stack.pop()!;
     if (node.type === 'ERROR' || node.isMissing) {
-      out.push({ line: node.startPosition.row + 1, endLine: node.endPosition.row + 1 });
+      total++;
+      if (ranges.length < LIMITS.maxParseErrors) {
+        ranges.push({ line: node.startPosition.row + 1, endLine: node.endPosition.row + 1 });
+      }
       continue; // don't descend into an ERROR subtree
     }
     if (node.hasError) {
       for (let i = node.childCount - 1; i >= 0; i--) stack.push(node.child(i)!);
     }
   }
-  return out.sort((a, b) => a.line - b.line);
+  ranges.sort((a, b) => a.line - b.line);
+  return { ranges, total };
 }
 
 /** Cap a list in place; returns the true total if capped, else null. */
@@ -368,8 +380,12 @@ export async function overview(rawPath: string, cwd?: string): Promise<OverviewR
       hasErrors: root.hasError,
       imports, exports, classes, functions,
     };
-    if (root.hasError) result.parseErrors = collectParseErrors(root);
     const truncated: Record<string, number> = {};
+    if (root.hasError) {
+      const pe = collectParseErrors(root);
+      result.parseErrors = pe.ranges;
+      if (pe.total > pe.ranges.length) truncated.parseErrors = pe.total;
+    }
     for (const [key, list] of Object.entries({ imports, exports, classes, functions })) {
       const total = cap(list as unknown[]);
       if (total !== null) truncated[key] = total;
@@ -470,6 +486,17 @@ function handleTSExportStatement(
   if (hasDefault && !hasNamedDecl && !exports.includes('default')) {
     exports.push('default');
   }
+
+  // export default () => {} / function () {} — a real function, list it
+  const value = node.childForFieldName('value');
+  if (value && isFunctionValue(value)) {
+    functions.push({
+      name: 'default',
+      line: node.startPosition.row + 1,
+      endLine: node.endPosition.row + 1,
+      exported: true,
+    });
+  }
 }
 
 /** Method-like members of a class body: method_definition + class-field arrows + getters/setters. */
@@ -497,12 +524,16 @@ function isFunctionValue(node: Parser.SyntaxNode): boolean {
 function pushClass(node: Parser.SyntaxNode, classes: ClassEntry[]): void {
   const name = node.childForFieldName('name')?.text ?? 'anonymous';
   const body = node.childForFieldName('body');
-  classes.push({
+  const methods = body ? classMethodNames(body) : [];
+  const entry: ClassEntry = {
     name,
     line: node.startPosition.row + 1,
     endLine: node.endPosition.row + 1,
-    methods: body ? classMethodNames(body) : [],
-  });
+    methods,
+  };
+  const total = cap(methods, LIMITS.maxMethodsPerClass);
+  if (total !== null) entry.truncated = { methods: total };
+  classes.push(entry);
 }
 
 function pushArrowsFromDecl(
@@ -590,14 +621,18 @@ function pushPyClass(
         const mName = funcDef.childForFieldName('name')?.text;
         if (mName) methods.push(mName);
       }
-      // nested classes are surfaced as their own overview entries
+      // nested classes are surfaced as their own overview entries; keep the
+      // decorated_definition wrapper so decorator lines stay in the range
       const nested = member.type === 'decorated_definition'
         ? member.children.find(c => c.type === 'class_definition')
         : (member.type === 'class_definition' ? member : null);
-      if (nested) pushPyClass(nested, classes);
+      if (nested) pushPyClass(nested, classes, member.type === 'decorated_definition' ? member : undefined);
     }
   }
-  classes.push({ name, line: ref.startPosition.row + 1, endLine: ref.endPosition.row + 1, methods });
+  const entry: ClassEntry = { name, line: ref.startPosition.row + 1, endLine: ref.endPosition.row + 1, methods };
+  const total = cap(methods, LIMITS.maxMethodsPerClass);
+  if (total !== null) entry.truncated = { methods: total };
+  classes.push(entry);
 }
 
 // --- Tool: comments ---
@@ -722,9 +757,15 @@ export async function functions(rawPath: string, cwd?: string): Promise<Function
       hasErrors: root.hasError,
       functions: entries,
     };
-    if (root.hasError) result.parseErrors = collectParseErrors(root);
+    const truncated: Record<string, number> = {};
+    if (root.hasError) {
+      const pe = collectParseErrors(root);
+      result.parseErrors = pe.ranges;
+      if (pe.total > pe.ranges.length) truncated.parseErrors = pe.total;
+    }
     const total = cap(entries);
-    if (total !== null) result.truncated = { functions: total };
+    if (total !== null) truncated.functions = total;
+    if (Object.keys(truncated).length > 0) result.truncated = truncated;
     return result;
   } catch (e: unknown) {
     return toError(e, rawPath);
@@ -832,7 +873,27 @@ function collectTSFunctions(
         return;
       }
       case 'export_statement': {
+        // export default <arrow/function expression> — the function sits in
+        // the `value` field with no declaration wrapper; name it 'default'
+        const value = node.childForFieldName('value');
+        if (value && isFunctionValue(value)) {
+          out.push(tsValueEntry(node, value, 'default', parent, true));
+          walkBody(value, qual(parent, 'default'));
+          return;
+        }
         for (const child of node.children) walk(child, parent, true);
+        return;
+      }
+      case 'pair': {
+        // object-literal property with a function value: { onClick: () => {} }
+        const key = node.childForFieldName('key')?.text;
+        const value = node.childForFieldName('value');
+        if (key && value && isFunctionValue(value)) {
+          out.push(tsValueEntry(node, value, key, parent, false));
+          walkBody(value, qual(parent, key));
+          return;
+        }
+        for (const child of node.children) walk(child, parent, false);
         return;
       }
       case 'lexical_declaration':
@@ -865,20 +926,28 @@ function tsEntry(
   parent: string | null,
   exported: boolean,
 ): FunctionEntry {
-  const params = extractTSParams(node.childForFieldName('parameters'));
-  const returnType = extractReturnType(node);
-  return {
+  return finishEntry({
     name,
-    signature: buildSignature(name, params, returnType),
-    params,
-    returnType,
+    params: extractTSParams(node.childForFieldName('parameters')),
+    returnType: extractReturnType(node),
     line: node.startPosition.row + 1,
     endLine: node.endPosition.row + 1,
     async: node.children.some(c => c.type === 'async'),
     exported,
     kind,
     parent,
+  });
+}
+
+/** Cap params, build the signature from the capped list, flag the cap. */
+function finishEntry(e: Omit<FunctionEntry, 'signature' | 'truncated'>): FunctionEntry {
+  const paramsTotal = cap(e.params, LIMITS.maxParams);
+  const entry: FunctionEntry = {
+    ...e,
+    signature: buildSignature(e.name, e.params, e.returnType, paramsTotal !== null),
   };
+  if (paramsTotal !== null) entry.truncated = { params: paramsTotal };
+  return entry;
 }
 
 /** Entry for `name = <arrow/function>` class fields — reported as methods. */
@@ -888,20 +957,17 @@ function tsFieldEntry(
   name: string,
   parent: string | null,
 ): FunctionEntry {
-  const params = extractTSParams(value.childForFieldName('parameters'));
-  const returnType = extractReturnType(value);
-  return {
+  return finishEntry({
     name,
-    signature: buildSignature(name, params, returnType),
-    params,
-    returnType,
+    params: extractTSParams(value.childForFieldName('parameters')),
+    returnType: extractReturnType(value),
     line: fieldNode.startPosition.row + 1,
     endLine: fieldNode.endPosition.row + 1,
     async: value.children.some(c => c.type === 'async'),
     exported: false,
     kind: 'method',
     parent,
-  };
+  });
 }
 
 /** Entry for `const name = <arrow/function>` declarators. */
@@ -912,20 +978,17 @@ function tsValueEntry(
   parent: string | null,
   exported: boolean,
 ): FunctionEntry {
-  const params = extractTSParams(value.childForFieldName('parameters'));
-  const returnType = extractReturnType(value);
-  return {
+  return finishEntry({
     name,
-    signature: buildSignature(name, params, returnType),
-    params,
-    returnType,
+    params: extractTSParams(value.childForFieldName('parameters')),
+    returnType: extractReturnType(value),
     line: declaratorNode.startPosition.row + 1,
     endLine: declaratorNode.endPosition.row + 1,
     async: value.children.some(c => c.type === 'async'),
     exported,
     kind: value.type === 'arrow_function' ? 'arrow' : 'function',
     parent,
-  };
+  });
 }
 
 function extractTSParams(paramsNode: Parser.SyntaxNode | null): ParamInfo[] {
@@ -1006,23 +1069,20 @@ function buildPyFunctionEntry(
   outerNode: Parser.SyntaxNode,
 ): FunctionEntry {
   const name = node.childForFieldName('name')?.text ?? 'anonymous';
-  const params = extractPyParams(node.childForFieldName('parameters'));
-  const returnType = extractReturnType(node);
   const nodeText = source.slice(node.startIndex, Math.min(node.startIndex + 20, node.endIndex));
   const isAsync = nodeText.trimStart().startsWith('async');
 
-  return {
+  return finishEntry({
     name,
-    signature: buildSignature(name, params, returnType),
-    params,
-    returnType,
+    params: extractPyParams(node.childForFieldName('parameters')),
+    returnType: extractReturnType(node),
     line: outerNode.startPosition.row + 1,
     endLine: outerNode.endPosition.row + 1,
     async: isAsync,
     exported: false,
     kind: parentKind === 'class' ? 'method' : 'function',
     parent,
-  };
+  });
 }
 
 function extractPyParams(paramsNode: Parser.SyntaxNode | null): ParamInfo[] {
@@ -1189,6 +1249,8 @@ export async function findSymbol(
 
     const needle = name.trim();
     const matches: FindMatch[] = [];
+    const skipped: Array<{ file: string; error: string }> = [];
+    let skippedTotal = 0;
     let scanned = 0;
     let matchesTruncated = false;
 
@@ -1197,7 +1259,6 @@ export async function findSymbol(
         matchesTruncated = true;
         break;
       }
-      scanned++;
       const abs = path.join(baseDir, rel);
       try {
         const { tree, source, language } = await parseFile(abs, rel);
@@ -1224,19 +1285,29 @@ export async function findSymbol(
             matches.push({ file: rel, name: c.name, kind: 'class', line: c.line, signature: null, parent: null });
           }
         }
-      } catch {
-        // unreadable/oversized files are skipped, they still count as scanned
+        scanned++;
+      } catch (e: unknown) {
+        // an unsearched file must never look searched — list it as skipped
+        skippedTotal++;
+        if (skipped.length < LIMITS.maxFindSkipped) {
+          skipped.push({ file: rel, error: (e as Error).message });
+        }
       }
     }
 
-    return {
+    const result: FindResult = {
       query: needle,
       path: rawPath,
       matches,
       filesScanned: scanned,
       totalSupportedFiles: total,
-      truncated: matchesTruncated || total > files.length || scanned < files.length,
+      truncated: matchesTruncated || total > files.length || scanned + skippedTotal < files.length,
     };
+    if (skippedTotal > 0) {
+      result.skipped = skipped;
+      if (skippedTotal > skipped.length) result.skippedTotal = skippedTotal;
+    }
+    return result;
   } catch (e: unknown) {
     return toError(e, rawPath);
   }
@@ -1249,7 +1320,8 @@ function matchName(candidate: string, needle: string, exact: boolean): boolean {
 
 // --- Shared helpers ---
 
-function buildSignature(name: string, params: ParamInfo[], returnType: string | null): string {
-  const paramStr = params.map(p => p.type ? `${p.name}: ${p.type}` : p.name).join(', ');
+function buildSignature(name: string, params: ParamInfo[], returnType: string | null, paramsTruncated = false): string {
+  let paramStr = params.map(p => p.type ? `${p.name}: ${p.type}` : p.name).join(', ');
+  if (paramsTruncated) paramStr += ', …';
   return returnType ? `${name}(${paramStr}): ${returnType}` : `${name}(${paramStr})`;
 }

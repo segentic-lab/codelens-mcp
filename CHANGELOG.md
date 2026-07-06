@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.2.0] - 2026-07-06
 
 ### Added
+- `function_body` tool: verbatim source of one function (with decorators) by
+  bare or dotted-qualified name — the focused read that replaces whole-file
+  Reads. Ambiguous names fail with a candidate list (qualified name or `line`
+  disambiguates); bodies cap at 20k chars with the true length flagged.
 - `map` tool: per-file structural overview of a whole directory tree in one
   call (skips node_modules/dist/venv/etc.; capped at 200 files with an
   explicit `truncated` flag).
@@ -34,7 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (as `default` / the property name) — previously produced zero entries.
 - `find` lists files it could not search in `skipped` with the reason; an
   unsearched file never counts as scanned.
-- Test suite: 54 tests (44 unit + 10 end-to-end over real stdio), CI on
+- Test suite: 62 tests (51 unit + 11 end-to-end over real stdio), CI on
   Node 18/20/22.
 
 ### Fixed

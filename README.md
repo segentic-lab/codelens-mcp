@@ -12,7 +12,7 @@ the body; an outline is not the section.
 
 ## Tools
 
-6 read-only tools. Every list in every response is capped, and every cap is
+7 read-only tools. Every list in every response is capped, and every cap is
 reported with an explicit `truncated` flag — no silent cutoffs.
 
 | Tool | What it does |
@@ -21,6 +21,7 @@ reported with an explicit `truncated` flag — no silent cutoffs.
 | `overview` | One file's top-level structure: imports, exports, classes (with method names), functions — all with 1-based `line`/`endLine`. |
 | `functions` | Every *addressable* function in a file — nested functions, methods, getters/setters, class-field arrows, object-literal properties, default exports — with reconstructed signatures, param types, return type, `async`/`exported` flags, and `parent` scope. (Anonymous callbacks passed as arguments and Python lambdas are not listed — they have no name to navigate to.) |
 | `comments` | All comments with line ranges, kind (`line`/`block`/`doc`), and TODO/FIXME/FIX/BUG/HACK/NOTE/XXX marker detection (uppercase-only, no prose false-positives). `markersOnly: true` returns just the debt list. |
+| `function_body` | Verbatim source of *one* function (with decorators) by bare or dotted name (`Widget.render`) — the focused read that replaces whole-file Reads. Ambiguous names fail listing the candidates; it never guesses. |
 | `find` | "Where is X defined?" — locate function/method/class definitions by name across a directory. Definitions only, not call sites. |
 | `info` | Server self-description: version, working directory (the path sandbox root), languages, caps. |
 
@@ -60,7 +61,7 @@ server from the project you want mapped.
 ```bash
 npm install
 npm run build    # tsc → dist/
-npm test         # build + 54 tests (44 unit, 10 stdio e2e)
+npm test         # build + 62 tests (51 unit, 11 stdio e2e)
 node dist/index.js   # stdio MCP server (launch from the project to analyze)
 ```
 

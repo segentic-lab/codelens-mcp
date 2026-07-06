@@ -9,6 +9,7 @@ import {
   functions,
   mapDirectory,
   findSymbol,
+  functionBody,
   ensureInit,
   validatePath,
   LIMITS,
@@ -17,6 +18,7 @@ import {
   type FunctionsResult,
   type MapResult,
   type FindResult,
+  type FunctionBodyResult,
   type ErrorResult,
 } from '../src/parser.js';
 
@@ -440,6 +442,82 @@ describe('find', () => {
       expect(r.skipped).toEqual([expect.objectContaining({ file: 'toobig.ts', error: expect.stringContaining('too large') })]);
     } finally {
       fs.rmSync(tmp, { recursive: true });
+    }
+  });
+});
+
+// ---- function_body ----
+
+describe('function_body', () => {
+  test('returns verbatim source of a named function', async () => {
+    const r = (await functionBody('sample.ts', 'helperFunction', FIXTURES)) as FunctionBodyResult;
+    expect(r.body).toContain('return a.length > b');
+    expect(r.body).toContain('function helperFunction');
+    expect(r.kind).toBe('function');
+    expect(r.line).toBeGreaterThan(1);
+    expect(r.truncated).toBeUndefined();
+  });
+
+  test('methods work by bare and dotted-qualified name', async () => {
+    const bare = (await functionBody('sample.ts', 'start', FIXTURES)) as FunctionBodyResult;
+    expect(bare.body).toContain('Starting...');
+    expect(bare.parent).toBe('Application');
+    const dotted = (await functionBody('sample.ts', 'Application.start', FIXTURES)) as FunctionBodyResult;
+    expect(dotted.body).toBe(bare.body);
+  });
+
+  test('Python decorated method body includes the decorator', async () => {
+    const r = (await functionBody('sample.py', 'DataProcessor.validate', FIXTURES)) as FunctionBodyResult;
+    expect(r.body).toContain('@staticmethod');
+    expect(r.body).toContain('def validate');
+  });
+
+  test('default export is addressable as "default"', async () => {
+    const file = path.join(FIXTURES, 'defbody.ts');
+    fs.writeFileSync(file, 'export default (a: number) => a * 2;\n');
+    try {
+      const r = (await functionBody('defbody.ts', 'default', FIXTURES)) as FunctionBodyResult;
+      expect(r.body).toContain('a * 2');
+      expect(r.exported).toBe(true);
+    } finally {
+      fs.unlinkSync(file);
+    }
+  });
+
+  test('ambiguous name fails listing candidates — never guesses', async () => {
+    const file = path.join(FIXTURES, 'ambig.ts');
+    fs.writeFileSync(file, 'class A { run() { return 1; } }\nclass B { run() { return 2; } }\n');
+    try {
+      const e = (await functionBody('ambig.ts', 'run', FIXTURES)) as ErrorResult;
+      expect(e.error).toContain('Ambiguous');
+      expect(e.hint).toContain('A.run');
+      expect(e.hint).toContain('B.run');
+      // qualified name resolves it
+      const r = (await functionBody('ambig.ts', 'B.run', FIXTURES)) as FunctionBodyResult;
+      expect(r.body).toContain('return 2');
+      // line disambiguator resolves it too
+      const r2 = (await functionBody('ambig.ts', 'run', FIXTURES, 1)) as FunctionBodyResult;
+      expect(r2.body).toContain('return 1');
+    } finally {
+      fs.unlinkSync(file);
+    }
+  });
+
+  test('not found suggests similar names', async () => {
+    const e = (await functionBody('sample.ts', 'helper', FIXTURES)) as ErrorResult;
+    expect(e.error).toContain('not found');
+    expect(e.hint).toContain('helperFunction');
+  });
+
+  test(`body caps at ${LIMITS.maxBodyChars} chars with true length flagged`, async () => {
+    const file = path.join(FIXTURES, 'bigbody.ts');
+    fs.writeFileSync(file, `function big() {\n  const s = "${'x'.repeat(LIMITS.maxBodyChars)}";\n}\n`);
+    try {
+      const r = (await functionBody('bigbody.ts', 'big', FIXTURES)) as FunctionBodyResult;
+      expect(r.body.length).toBe(LIMITS.maxBodyChars + 1); // + ellipsis
+      expect(r.truncated!.bodyChars).toBeGreaterThan(LIMITS.maxBodyChars);
+    } finally {
+      fs.unlinkSync(file);
     }
   });
 });

@@ -3,10 +3,11 @@
 
 # Structural Code Navigation with codelens
 
-You have access to codelens, an MCP server exposing 6 read-only tree-sitter
+You have access to codelens, an MCP server exposing 7 read-only tree-sitter
 tools that return the *structure* of TypeScript, TSX, JavaScript, and Python
 code as deterministic JSON: files' imports/exports/classes/functions, full
-signatures, comments and TODO-markers, whole-directory maps, and symbol lookup.
+signatures, comments and TODO-markers, whole-directory maps, symbol lookup,
+and single-function source extraction.
 
 ## The one rule that keeps you honest
 
@@ -15,13 +16,17 @@ evidence about behavior. A signature is not the body; an outline is not the
 section. Never claim "this function is fine/buggy/unused" from codelens output
 alone — use it to find the exact `line`/`endLine`, then Read that range and
 judge the real code. If you skip the Read, say so explicitly in your report.
+The one exception: `function_body` returns *verbatim source* — that IS the
+territory for that one function, so you may reason about its internals; you
+still can't judge its callers/callees from it, and you re-Read before editing.
 
 ## Core model
 
 - **Orient → focus → read.** `map(".")` for the whole tree, `overview(file)`
-  for one file's shape, `functions(file)` for signatures, then Read the line
-  ranges that matter. Don't Read entire files to find one function; don't call
-  codelens on a file you're about to fully Read anyway.
+  for one file's shape, `functions(file)` for signatures, then
+  `function_body(file, name)` or Read for the code that matters. Don't Read
+  entire files to inspect one function; don't call codelens on a file you're
+  about to fully Read anyway.
 - **Path sandbox.** The server only sees files under its own working
   directory. Every path you pass must be inside it — relative paths resolve
   against it, absolute paths outside it are rejected by design. If a path is
@@ -50,6 +55,11 @@ judge the real code. If you skip the Read, say so explicitly in your report.
 - `comments(path|paths, markersOnly?)` — `markersOnly: true` is the tech-debt
   list (TODO/FIXME/FIX/BUG/HACK/NOTE/XXX). Markers are UPPERCASE-only by
   design; prose "note that…" is not a marker.
+- `function_body(path, name, line?)` — one function's verbatim source incl.
+  decorators. Bare name or dotted (`Widget.render`); default exports are
+  `default`. Ambiguity fails with a candidate list — pass the dotted name or
+  `line` from functions/find output; it never guesses. Bodies over 20k chars
+  are clipped with `truncated.bodyChars` — Read `line..endLine` for the rest.
 - `find(name, path?, exact?)` — definitions only, not call sites (grep for
   those). Substring match by default; `exact: true` when you know the name.
   Check `skipped` in the result: files that couldn't be searched are listed

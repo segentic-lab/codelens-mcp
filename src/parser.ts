@@ -21,6 +21,7 @@ export const LIMITS = {
   maxParseErrors: 20,
   maxMethodsPerClass: 100,
   maxParams: 30,
+  maxBodyChars: 20_000,
 } as const;
 
 // --- Types ---
@@ -142,6 +143,21 @@ export interface FindResult {
   truncated: boolean;
   skipped?: Array<{ file: string; error: string }>;
   skippedTotal?: number;
+}
+
+export interface FunctionBodyResult {
+  path: string;
+  name: string;
+  parent: string | null;
+  kind: FunctionKind;
+  signature: string;
+  line: number;
+  endLine: number;
+  async: boolean;
+  exported: boolean;
+  hasErrors: boolean;
+  body: string;
+  truncated?: Record<string, number>;
 }
 
 export interface ErrorResult {
@@ -802,23 +818,35 @@ function collectTSExportedNames(root: Parser.SyntaxNode): Set<string> {
   return names;
 }
 
+interface SourceSpan {
+  start: number;
+  end: number;
+}
+
 /**
  * Recursive TS/JS function collector. Walks the WHOLE tree (nested functions,
  * namespaces, object-literal methods, class-field arrows), tracking the
  * enclosing scope in `parent` (dotted for nesting: "Widget.render").
+ * When `spans` is given, it receives the source span of each entry (aligned
+ * by index) — used by function_body to extract verbatim source.
  */
 function collectTSFunctions(
   root: Parser.SyntaxNode,
   out: FunctionEntry[],
   exportedNames: Set<string>,
+  spans?: SourceSpan[],
 ): void {
+  const emit = (entry: FunctionEntry, node: Parser.SyntaxNode): void => {
+    out.push(entry);
+    spans?.push({ start: node.startIndex, end: node.endIndex });
+  };
   const walk = (node: Parser.SyntaxNode, parent: string | null, exportedHere: boolean): void => {
     switch (node.type) {
       case 'function_declaration':
       case 'generator_function_declaration': {
         const name = node.childForFieldName('name')?.text ?? 'anonymous';
-        out.push(tsEntry(node, name, 'function', parent,
-          exportedHere || (parent === null && exportedNames.has(name))));
+        emit(tsEntry(node, name, 'function', parent,
+          exportedHere || (parent === null && exportedNames.has(name))), node);
         walkBody(node, qual(parent, name));
         return;
       }
@@ -827,7 +855,7 @@ function collectTSFunctions(
         const kind: FunctionKind = node.children.some(c => c.type === 'get') ? 'getter'
           : node.children.some(c => c.type === 'set') ? 'setter'
           : 'method';
-        out.push(tsEntry(node, name, kind, parent, false));
+        emit(tsEntry(node, name, kind, parent, false), node);
         walkBody(node, qual(parent, name));
         return;
       }
@@ -836,7 +864,7 @@ function collectTSFunctions(
         const value = node.childForFieldName('value');
         if (value && isFunctionValue(value)) {
           const name = node.childForFieldName('name')?.text ?? node.childForFieldName('property')?.text ?? 'anonymous';
-          out.push(tsFieldEntry(node, value, name, parent));
+          emit(tsFieldEntry(node, value, name, parent), node);
           walkBody(value, qual(parent, name));
         } else if (value) {
           walk(value, parent, false);
@@ -847,8 +875,8 @@ function collectTSFunctions(
         const name = node.childForFieldName('name')?.text;
         const value = node.childForFieldName('value');
         if (name && value && isFunctionValue(value)) {
-          out.push(tsValueEntry(node, value, name, parent,
-            exportedHere || (parent === null && exportedNames.has(name))));
+          emit(tsValueEntry(node, value, name, parent,
+            exportedHere || (parent === null && exportedNames.has(name))), node);
           walkBody(value, qual(parent, name));
         } else if (value) {
           // e.g. const api = { handler(a) {...} } — methods get parent "api"
@@ -877,7 +905,7 @@ function collectTSFunctions(
         // the `value` field with no declaration wrapper; name it 'default'
         const value = node.childForFieldName('value');
         if (value && isFunctionValue(value)) {
-          out.push(tsValueEntry(node, value, 'default', parent, true));
+          emit(tsValueEntry(node, value, 'default', parent, true), node);
           walkBody(value, qual(parent, 'default'));
           return;
         }
@@ -889,7 +917,7 @@ function collectTSFunctions(
         const key = node.childForFieldName('key')?.text;
         const value = node.childForFieldName('value');
         if (key && value && isFunctionValue(value)) {
-          out.push(tsValueEntry(node, value, key, parent, false));
+          emit(tsValueEntry(node, value, key, parent, false), node);
           walkBody(value, qual(parent, key));
           return;
         }
@@ -1035,6 +1063,7 @@ function collectPyFunctions(
   source: string,
   parent: string | null,
   parentKind: 'class' | 'function' | null,
+  spans?: SourceSpan[],
 ): void {
   for (const child of node.children) {
     let target = child;
@@ -1048,15 +1077,16 @@ function collectPyFunctions(
     if (target.type === 'function_definition') {
       const name = target.childForFieldName('name')?.text ?? 'anonymous';
       out.push(buildPyFunctionEntry(target, source, parent, parentKind, wrapper));
+      spans?.push({ start: wrapper.startIndex, end: wrapper.endIndex });
       const body = target.childForFieldName('body');
-      if (body) collectPyFunctions(body, out, source, qual(parent, name), 'function');
+      if (body) collectPyFunctions(body, out, source, qual(parent, name), 'function', spans);
     } else if (target.type === 'class_definition') {
       const name = target.childForFieldName('name')?.text ?? 'anonymous';
       const body = target.childForFieldName('body');
-      if (body) collectPyFunctions(body, out, source, qual(parent, name), 'class');
+      if (body) collectPyFunctions(body, out, source, qual(parent, name), 'class', spans);
     } else if (child.childCount > 0) {
       // recurse into compound statements (if/try/with/for at any level)
-      collectPyFunctions(child, out, source, parent, parentKind);
+      collectPyFunctions(child, out, source, parent, parentKind, spans);
     }
   }
 }
@@ -1316,6 +1346,84 @@ export async function findSymbol(
 function matchName(candidate: string, needle: string, exact: boolean): boolean {
   if (exact) return candidate === needle;
   return candidate.toLowerCase().includes(needle.toLowerCase());
+}
+
+// --- Tool: function_body ---
+
+/**
+ * Return the verbatim source of ONE function — the focused-read tool. Name
+ * matches the bare name or the dotted qualified form ("Widget.render");
+ * ambiguity is an error listing the candidates, never a guess.
+ */
+export async function functionBody(
+  rawPath: string,
+  name: string,
+  cwd?: string,
+  line?: number,
+): Promise<FunctionBodyResult | ErrorResult> {
+  try {
+    if (!name || name.trim() === '') {
+      return toError(withHint(new Error('Empty function name.'),
+        'Pass the function/method name; nested names use the dotted form from functions() (e.g. Widget.render).'), rawPath);
+    }
+    const filePath = validatePath(rawPath, cwd);
+    const { tree, source, language } = await parseFile(filePath, rawPath);
+    const entries: FunctionEntry[] = [];
+    const spans: SourceSpan[] = [];
+
+    if (language === 'typescript' || language === 'javascript') {
+      collectTSFunctions(tree.rootNode, entries, collectTSExportedNames(tree.rootNode), spans);
+    } else if (language === 'python') {
+      collectPyFunctions(tree.rootNode, entries, source, null, null, spans);
+    }
+
+    const needle = name.trim();
+    let candidates = entries
+      .map((e, i) => ({ e, span: spans[i] }))
+      .filter(({ e }) => e.name === needle || (e.parent !== null && `${e.parent}.${e.name}` === needle));
+    if (line !== undefined) candidates = candidates.filter(({ e }) => e.line === line);
+
+    if (candidates.length === 0) {
+      const near = entries
+        .filter(e => matchName(e.name, needle, false))
+        .slice(0, 10)
+        .map(e => (e.parent ? `${e.parent}.${e.name}` : e.name) + `:${e.line}`);
+      return toError(withHint(new Error(`Function not found: ${needle} (${rawPath})`),
+        near.length > 0
+          ? `Similar names in this file: ${near.join(', ')}. Nested names use the dotted form.`
+          : 'Call functions(path) to list this file\'s function names; nested names use the dotted form (e.g. Widget.render).'), rawPath);
+    }
+    if (candidates.length > 1) {
+      const list = candidates.slice(0, 10)
+        .map(({ e }) => `${e.parent ? `${e.parent}.${e.name}` : e.name} (line ${e.line})`).join(', ');
+      return toError(withHint(new Error(`Ambiguous name: ${needle} has ${candidates.length} definitions in ${rawPath}`),
+        `Candidates: ${list}. Pass the qualified dotted name or line to pick one.`), rawPath);
+    }
+
+    const { e, span } = candidates[0];
+    let body = source.slice(span.start, span.end);
+    const bodyTotal = body.length;
+    const clipped = bodyTotal > LIMITS.maxBodyChars;
+    if (clipped) body = body.slice(0, LIMITS.maxBodyChars) + '…';
+
+    const result: FunctionBodyResult = {
+      path: rawPath,
+      name: e.name,
+      parent: e.parent,
+      kind: e.kind,
+      signature: e.signature,
+      line: e.line,
+      endLine: e.endLine,
+      async: e.async,
+      exported: e.exported,
+      hasErrors: tree.rootNode.hasError,
+      body,
+    };
+    if (clipped) result.truncated = { bodyChars: bodyTotal };
+    return result;
+  } catch (e: unknown) {
+    return toError(e, rawPath);
+  }
 }
 
 // --- Shared helpers ---

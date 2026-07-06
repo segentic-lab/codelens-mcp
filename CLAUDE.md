@@ -3,11 +3,12 @@
 ## What This Is
 
 MCP server (stdio) giving AI agents **deterministic structural code maps**
-via tree-sitter (WASM grammars, no native build). Six read-only tools:
+via tree-sitter (WASM grammars, no native build). Seven read-only tools:
 
 - `map` — per-file structural overview of a directory tree (the orientation tool)
 - `overview` — one file's imports/exports/classes/top-level functions
-- `functions` — every function incl. nested, with signatures, `parent` scope, kinds
+- `functions` — every addressable function incl. nested, with signatures, `parent` scope, kinds
+- `function_body` — verbatim source of one function by (dotted) name; ambiguity errors, never guesses
 - `comments` — comments + UPPERCASE marker detection (`markersOnly` for the debt list)
 - `find` — symbol definition lookup across a directory
 - `info` — version, sandbox root, languages, caps

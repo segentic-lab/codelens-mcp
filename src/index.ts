@@ -6,7 +6,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  overview, comments, functions, mapDirectory, findSymbol,
+  overview, comments, functions, mapDirectory, findSymbol, functionBody,
   isErrorResult, LIMITS, SUPPORTED_EXTENSIONS, EXT_TO_LANG,
 } from './parser.js';
 
@@ -150,6 +150,24 @@ server.tool(
 );
 
 server.tool(
+  'function_body',
+  'Verbatim source of ONE function — the focused read. Instead of Reading a whole file to inspect one function, get exactly that function\'s source (including its signature and decorators). ' +
+  'Returns JSON {path, name, parent, kind, signature, line, endLine, async, exported, hasErrors, body}. ' +
+  "name matches the bare name or the dotted qualified form from functions/find output (e.g. 'Widget.render'); if the name is ambiguous, the call FAILS listing the candidates with their lines — pass the qualified name or line to pick one, it never guesses. " +
+  `body is real source, capped at ${LIMITS.maxBodyChars} chars (truncated.bodyChars = true length — Read line..endLine for the rest). ` +
+  'The body IS the territory for this one function, so you may reason about its internals — but not about its callers/callees, and re-Read before editing (files change). Languages: TS/TSX/JS/JSX/Python.',
+  {
+    path: z.string().describe(PATH_CONTRACT),
+    name: z.string().describe("Function/method name. Bare ('render') or dotted-qualified ('Widget.render') as reported by functions/find. Default exports are named 'default'."),
+    line: z.number().optional().describe('Disambiguator: the line number of the wanted definition (from functions/find output), when the same name has several definitions.'),
+  },
+  async ({ path: p, name, line }) => {
+    const result = await functionBody(p, name, undefined, line);
+    return respond(result, isErrorResult(result));
+  },
+);
+
+server.tool(
   'info',
   'Server self-description: version, working directory (the path sandbox root — every path you pass must be inside it), supported languages/extensions, tool list, and all output caps. ' +
   'Returns JSON {name, version, workingDirectory, languages, tools[], limits, contract}. Read-only, no parameters. ' +
@@ -165,7 +183,7 @@ server.tool(
       version: pkg.version,
       workingDirectory: process.cwd(),
       languages,
-      tools: ['overview', 'functions', 'comments', 'map', 'find', 'info'],
+      tools: ['overview', 'functions', 'comments', 'function_body', 'map', 'find', 'info'],
       limits: LIMITS,
       contract: LENS_CONTRACT,
     });

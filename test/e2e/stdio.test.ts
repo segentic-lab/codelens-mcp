@@ -81,11 +81,11 @@ describe('stdio e2e', () => {
     expect(body.version).toBe(pkg.version);
   });
 
-  test('tools/list exposes all 6 tools with agent-grade descriptions', async () => {
+  test('tools/list exposes all 7 tools with agent-grade descriptions', async () => {
     const resp = await rpc('tools/list', {});
     const tools = resp.result.tools;
     const names = tools.map((t: any) => t.name).sort();
-    expect(names).toEqual(['comments', 'find', 'functions', 'info', 'map', 'overview']);
+    expect(names).toEqual(['comments', 'find', 'function_body', 'functions', 'info', 'map', 'overview']);
     for (const t of tools) {
       expect(t.description.toLowerCase()).toContain('returns json');
     }
@@ -152,6 +152,14 @@ describe('stdio e2e', () => {
     const { isError, body } = toolResult(resp);
     expect(isError).toBe(false);
     expect(body.matches[0]).toMatchObject({ file: 'sample.py', kind: 'class' });
+  });
+
+  test('function_body over the wire', async () => {
+    const resp = await rpc('tools/call', { name: 'function_body', arguments: { path: 'sample.py', name: 'load_config' } });
+    const { isError, body } = toolResult(resp);
+    expect(isError).toBe(false);
+    expect(body.body).toContain('def load_config');
+    expect(body.signature).toContain('load_config');
   });
 
   test('comments markersOnly over the wire', async () => {

@@ -1,5 +1,20 @@
 # codelens-mcp
 
+> ## ⚠️ Superseded by [lens-mcp](https://github.com/segentic-lab/lens-mcp)
+>
+> **codelens has merged into [`lens-mcp`](https://github.com/segentic-lab/lens-mcp)** — one MCP
+> server that maps **both code *and* markdown docs**. It carries every codelens
+> tool (`map`, `overview`, `functions`, `function_body`, `comments`, `find`, `info`)
+> unchanged, plus doc tools (`outline`, `heading`, `links`, `search`) and a unified
+> `map` that returns a whole project's code structure *and* doc outlines in one call.
+>
+> **Use lens-mcp instead** — `git clone https://github.com/segentic-lab/lens-mcp`.
+> This repo remains only so existing links resolve; it is no longer developed.
+>
+> _(The description below is retained for reference.)_
+
+---
+
 Deterministic structural code maps for AI agents. An MCP server (stdio) that
 gives agents the shape of a codebase — imports, exports, classes, functions,
 signatures, comments, TODO-markers — without reading whole files into context.

@@ -1,44 +1,89 @@
-# Ordo Code-Lens MCP
+# codelens-mcp
 
-Deterministic structural code-overview MCP server powered by **tree-sitter** (WASM grammars, no native build). Tier 1 — stdio transport, three read-only tools.
+Deterministic structural code maps for AI agents. An MCP server (stdio) that
+gives agents the shape of a codebase — imports, exports, classes, functions,
+signatures, comments, TODO-markers — without reading whole files into context.
+Powered by tree-sitter WASM grammars: no native build step, installs anywhere
+Node 18+ runs.
 
-## Supported Languages
-
-| Extension | Language |
-|-----------|----------|
-| `.ts`, `.tsx` | TypeScript |
-| `.js`, `.jsx`, `.mjs`, `.cjs` | JavaScript |
-| `.py` | Python |
+**The contract:** codelens is a navigation map. Use it to *locate* code, then
+`Read` the actual source before judging or modifying it. A signature is not
+the body; an outline is not the section.
 
 ## Tools
 
-### `overview(path)`
+6 read-only tools. Every list in every response is capped, and every cap is
+reported with an explicit `truncated` flag — no silent cutoffs.
 
-Top-level structure of a source file — imports, exports, classes (with method names), and functions. All line numbers are 1-based. No function bodies.
+| Tool | What it does |
+|------|--------------|
+| `map` | Per-file structural overview of a whole directory tree in one call. Skips `node_modules`, `dist`, `venv`, hidden dirs, etc. The orientation tool. |
+| `overview` | One file's top-level structure: imports, exports, classes (with method names), functions — all with 1-based `line`/`endLine`. |
+| `functions` | Every function in a file, including nested functions, methods, getters/setters, class-field arrows — with reconstructed signatures, param types, return type, `async`/`exported` flags, and `parent` scope. |
+| `comments` | All comments with line ranges, kind (`line`/`block`/`doc`), and TODO/FIXME/FIX/BUG/HACK/NOTE/XXX marker detection (uppercase-only, no prose false-positives). `markersOnly: true` returns just the debt list. |
+| `find` | "Where is X defined?" — locate function/method/class definitions by name across a directory. Definitions only, not call sites. |
+| `info` | Server self-description: version, working directory (the path sandbox root), languages, caps. |
 
-### `comments(path)`
+`overview`, `functions`, and `comments` accept a single path or an array of up
+to 20 paths per call.
 
-Every comment in the file with line range, kind (`line` / `block` / `doc`), and an optional marker (`TODO`, `FIX`, `FIXME`, `BUG`, `HACK`, `NOTE`, `XXX`). Python docstrings (`"""..."""`) are reported as `doc` kind.
+## Languages
 
-### `functions(path)`
+| Extension | Language | Grammar |
+|-----------|----------|---------|
+| `.ts`, `.mts`, `.cts` | TypeScript | tree-sitter-typescript |
+| `.tsx` | TypeScript + JSX | tree-sitter-tsx (dedicated grammar — JSX parses correctly) |
+| `.js`, `.jsx`, `.mjs`, `.cjs` | JavaScript | tree-sitter-javascript |
+| `.py` | Python | tree-sitter-python |
 
-All functions, methods, and arrow functions with reconstructed call signatures, typed parameters, return types, async flag, export flag, and kind (`function` / `method` / `arrow`). Bodies are stripped.
+## Path sandbox
 
-## Error Handling
+The server only reads files **under its own working directory** (the directory
+it was launched from). Relative paths resolve against it; absolute paths are
+accepted only if they point inside it; symlinks that escape it are rejected.
+The `info` tool reports the root, and every rejection names it. Launch the
+server from the project you want mapped.
 
-- Nonexistent path: `{ error: "File not found: ...", path }`
-- Unsupported extension: `{ error: "Unsupported file extension: ...", path }`
-- Path traversal outside cwd: `{ error: "Path escapes working directory: ...", path }`
-- Parse errors: clean JSON error, never an MCP crash.
+## Honesty guarantees
 
-## Build & Test
+- A file with syntax errors is never reported as a clean success:
+  `hasErrors: true` plus `parseErrors` line ranges, because tree-sitter
+  error-recovery can drop code near the error.
+- Errors set `isError` on the MCP result and return
+  `{error, path, hint}` — the hint says how to fix the call.
+- Batch calls return per-file results plus an honest
+  `{requested, succeeded, failed}` summary; `isError` only when every file failed.
+- Every cap is visible: `truncated` flags carry the true totals.
+
+## Install & run
 
 ```bash
 npm install
 npm run build    # tsc → dist/
-npm test         # vitest
+npm test         # build + 48 tests (38 unit, 10 stdio e2e)
+node dist/index.js   # stdio MCP server (launch from the project to analyze)
 ```
 
-## Ordo Integration
+MCP client config:
 
-The parent `plugin.json` registers a stdio connector `code-lens` that Ordo's plugin system resolves per workspace. Agents with this connector get `mcp__code-lens__*` tools.
+```json
+{
+  "mcpServers": {
+    "codelens": {
+      "command": "node",
+      "args": ["/path/to/codelens-mcp/dist/index.js"],
+      "cwd": "/path/to/project-to-analyze"
+    }
+  }
+}
+```
+
+## For agent authors
+
+`AGENTS.md` in this repo is a paste-ready guide for teaching an agent to use
+these tools well — core model, per-tool tips, and the pitfalls (path sandbox,
+language coverage, the map-vs-territory rule).
+
+## License
+
+AGPL-3.0 — see [LICENSE](LICENSE).
